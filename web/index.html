@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Go Task Manager</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+
+<body>
+  <main class="container">
+    <h1>Task Manager</h1>
+
+    <form id="addForm">
+      <input id="title" type="text" placeholder="What needs doing?" required />
+      <button>Add</button>
+    </form>
+
+    <ul id="list"></ul>
+  </main>
+
+  <script>
+    // Get references to DOM elements
+    const list = document.getElementById('list');
+    const form = document.getElementById('addForm');
+    const title = document.getElementById('title');
+
+    // Helper function to call the backend API with error handling
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options
+      });
+
+      if (!res.ok) throw new Error((await res.json()).error || 'Request failed');
+
+      return res.json();
+    }
+
+    // Load all tasks from the backend and render them
+    async function load() {
+      const tasks = await api('/api/tasks');
+      render(tasks);
+    }
+
+    // Render the list of tasks in the UI
+    function render(tasks) {
+      list.innerHTML = '';
+
+      if (!tasks.length) {
+        list.innerHTML = '<li class="empty">No tasks yet</li>';
+        return;
+      }
+
+      for (const t of tasks) {
+        const li = document.createElement('li');
+        li.dataset.id = t.id;
+
+        // Each task has a checkbox, title, and action buttons
+        li.innerHTML = `
+          <label>
+            <input type="checkbox" ${t.done ? 'checked' : ''} />
+            <span class="title ${t.done ? 'done' : ''}">${escapeHtml(t.title)}</span>
+          </label>
+          <div class="actions">
+            <button class="edit">Edit</button>
+            <button class="del">Delete</button>
+          </div>
+        `;
+        list.appendChild(li);
+      }
+    }
+
+    // Escape HTML to prevent XSS attacks (yes, even in a simple app lol)
+    function escapeHtml(s) {
+      return s.replace(/[&<>"]'/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c]));
+    }
+
+    // Handle form submission to add a new task
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = title.value.trim();
+
+      if (!text) return;
+      title.disabled = true;
+
+      try {
+        await api('/api/tasks', { method: 'POST', body: JSON.stringify({ title: text }) });
+        title.value = '';
+        await load();
+      } catch (e) {
+        alert(e.message);
+      }
+
+      title.disabled = false;
+      title.focus();
+    });
+
+    // Handle clicks on the task list (edit, delete, toggle done)
+    list.addEventListener('click', async (e) => {
+      const li = e.target.closest('li');
+      if (!li) return;
+
+      const id = li.dataset.id;
+
+      // Toggle task done/undone
+      if (e.target.matches('input[type="checkbox"]')) {
+        const done = e.target.checked;
+
+        try {
+          await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ done }) });
+        } catch (e) {
+          alert(e.message);
+        }
+        return;
+      }
+
+      // Delete a task
+      if (e.target.matches('.del')) {
+        if (!confirm('Delete this task?')) return;
+
+        try {
+          await api(`/api/tasks/${id}`, { method: 'DELETE' });
+          await load();
+        } catch (e) {
+          alert(e.message);
+        }
+        return;
+      }
+
+      // Edit a task's title
+      if (e.target.matches('.edit')) {
+        const span = li.querySelector('.title');
+        const current = span.textContent;
+
+        const next = prompt('Edit task title:', current);
+
+        if (next == null) return;
+
+        try {
+          await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ title: next }) });
+          await load();
+        } catch (e) { 
+          alert(e.message); 
+        }
+        return;
+      }
+    });
+
+    // Initial load of tasks when the page loads
+    load();
+  </script>
+</body>
+
+</html>
